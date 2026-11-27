@@ -30,6 +30,10 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+class RoleMismatchError(ValueError):
+    """Raised when credentials match an account with a different login role."""
+
+
 def password_hash(password):
     if len(password) < 12 or len(password) > 256:
         raise ValueError("Use a password with 12 to 256 characters.")
@@ -236,7 +240,7 @@ class Accounts:
                 raise
         return {"id": user_id, "farm_id": farm_id, "username": username}
 
-    async def login(self, username, password, client):
+    async def login(self, username, password, client, expected_role=None):
         key = (client, str(username).casefold())
         failures = [t for t in self.login_attempts.get(key, []) if t > time.time() - 900]
         self.login_attempts = {k: v for k, v in self.login_attempts.items() if v and v[-1] > time.time() - 900}
@@ -250,6 +254,12 @@ class Accounts:
             self.login_attempts[key] = failures + [time.time()]
             raise ValueError("Username or password is incorrect.")
         self.login_attempts.pop(key, None)
+        if expected_role in ("admin", "user") and users[0]["role"] != expected_role:
+            raise RoleMismatchError(
+                "This account is an Admin account. Switch to Admin to sign in."
+                if users[0]["role"] == "admin"
+                else "This account is a User account. Switch to User to sign in."
+            )
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         async with self.lock:
             await self.conn.execute("INSERT INTO login_sessions VALUES(?,?,?,?)",

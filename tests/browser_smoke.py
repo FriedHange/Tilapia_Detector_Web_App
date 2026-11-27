@@ -88,6 +88,7 @@ def main():
         page.set_viewport_size({'width':1440,'height':1000})
         page.get_by_role('button',name='Sign out',exact=True).click()
         expect(page.locator('#username')).to_be_visible()
+        page.get_by_role('tab', name='Admin', exact=True).click()
         page.locator('#username').fill('preview-admin')
         page.locator('#password').fill('Preview admin password!')
         page.get_by_role('button',name='Sign in',exact=True).click()

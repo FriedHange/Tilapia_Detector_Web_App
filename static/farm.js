@@ -24,12 +24,21 @@ const paths = {
   expand: '<path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/>',
   trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
   edit: '<path d="M16 3l5 5L8 21H3v-5zM13 6l5 5"/>',
-  download: '<path d="M12 3v12m-5-5l5 5 5-5M4 16v5h16v-5"/>'
+  download: '<path d="M12 3v12m-5-5l5 5 5-5M4 16v5h16v-5"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-4.3 5.2"/><path d="M6.6 6.6C4 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.6-1.1"/>',
+  panelClose: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 9l-3 3 3 3"/>',
+  panelOpen: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M13 9l3 3-3 3"/>',
+  chartArea: '<path d="M3 19h18"/><path d="M4 16l5-6 4 3 7-8v11H4z"/>',
+  chartLine: '<path d="M3 19h18"/><path d="M4 15l5-5 4 3 7-7"/>',
+  chartBar: '<path d="M3 19h18"/><rect x="5" y="10" width="3.5" height="6" rx=".5"/><rect x="10.25" y="6" width="3.5" height="10" rx=".5"/><rect x="15.5" y="8" width="3.5" height="8" rx=".5"/>',
+  zoomReset: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.dashboard}</svg>`;
 const State = {
   user: null, csrf: '', farm: '', farms: [], view: 'dashboard', report: null, mortality: null, admin: null, accounts: [], audit: [], engine: null, media: [], generation: 0, refreshing: false, production: {enabled:false}, monitoring: {tanks:[],alerts:[],coverage:[]}, timing: null, demo: null, demoMedia: [],
-  filters: { tank_id: 'all', days: 14, severity: 'all', metric: 'mortality_rate' }, streams: new Map(), tankView:'grid', countTank: null, estimate: null, sampleMode: false, sampleSequence: 0
+  filters: { tank_id: 'all', days: 14, severity: 'all', metric: 'mortality_rate' }, streams: new Map(), tankView:'grid', countTank: null, estimate: null, sampleMode: false, sampleSequence: 0,
+  chartPrefs: {}, chartRegistry: new Map(), sidebarCollapsed: false
 };
 let toastTimer;
 function toast(message, error = false) { $('toast').hidden = false; $('toast').textContent = message; $('toast').className = `toast${error ? ' error' : ''}`; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 5000); }
@@ -54,6 +63,8 @@ const tankOptions = (selected = '', includeAll = false) => (includeAll ? '<optio
 function download(label, path) { return `<a class="button secondary" href="${escapeHTML(scopedURL(path))}">${icon('download')}${escapeHTML(label)}</a>`; }
 
 async function start() {
+  loadSidebarPreference();
+  initChartInteractions();
   try {
     const identity = await api('/api/auth/me'); State.user = identity.user; State.csrf = identity.csrf;
     loadDisplayPreferences();
@@ -76,7 +87,43 @@ function renderNavigation() {
   if (State.user.role === 'admin') { nav.splice(1, 0, ['accounts', 'Farms & Accounts']); nav.push(['settings', 'Settings']); if (!State.production.enabled) nav.push(['benchmarks', 'Benchmarks']); } else { nav.push(['settings', 'Settings']); }
   $('navigation').innerHTML = nav.map(([name, label]) => `<button class="nav-button${State.view === name ? ' active' : ''}" data-view="${name}" ${State.view === name ? 'aria-current="page"' : ''}>${icon(name)}${label}</button>`).join('');
 }
-async function navigate(view) { if(view!=='tanks')stopSampleCounting(); State.generation++; State.view = view; location.hash = view; document.body.classList.remove('menu-open'); $('menuButton').setAttribute('aria-expanded', 'false'); renderNavigation(); await refresh(); }
+const SIDEBAR_KEY = 'aquatrack-sidebar-collapsed';
+function syncSidebarState() {
+  const desktop = window.innerWidth > 680;
+  const collapsed = desktop && State.sidebarCollapsed;
+  document.body.classList.toggle('sidebar-collapsed', State.sidebarCollapsed);
+  const sidebar = $('sidebar'), toggle = $('sidebarToggle'), backdrop = $('sidebarBackdrop');
+  if (sidebar) {
+    sidebar.inert = collapsed;
+    if (collapsed) sidebar.setAttribute('aria-hidden', 'true');
+    else sidebar.removeAttribute('aria-hidden');
+  }
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', String(!State.sidebarCollapsed));
+    const label = State.sidebarCollapsed ? 'Expand side panel' : 'Collapse side panel';
+    toggle.setAttribute('aria-label', label);
+    toggle.dataset.tooltip = label;
+    toggle.innerHTML = icon(State.sidebarCollapsed ? 'panelOpen' : 'panelClose');
+  }
+  if (backdrop) backdrop.hidden = desktop || !document.body.classList.contains('menu-open');
+}
+function setSidebarCollapsed(collapsed, persist = true) {
+  State.sidebarCollapsed = Boolean(collapsed);
+  if (persist) { try { localStorage.setItem(SIDEBAR_KEY, State.sidebarCollapsed ? '1' : '0'); } catch (_) { } }
+  syncSidebarState();
+}
+function loadSidebarPreference() {
+  let saved = false;
+  try { saved = localStorage.getItem(SIDEBAR_KEY) === '1'; } catch (_) { }
+  setSidebarCollapsed(saved, false);
+}
+function setMobileMenuOpen(open) {
+  document.body.classList.toggle('menu-open', Boolean(open));
+  $('menuButton')?.setAttribute('aria-expanded', String(Boolean(open)));
+  const backdrop = $('sidebarBackdrop');
+  if (backdrop) backdrop.hidden = !open || window.innerWidth > 680;
+}
+async function navigate(view) { if(view!=='tanks')stopSampleCounting(); State.generation++; State.view = view; location.hash = view; setMobileMenuOpen(false); renderNavigation(); await refresh(); }
 async function refresh(silent = false) {
   if (State.refreshing) { State.refreshQueued = true; return; }
   State.refreshing = true; const generation = State.generation;
@@ -122,6 +169,7 @@ function render() {
   if (State.user.role === 'admin' && !State.farm && !['dashboard', 'accounts', 'benchmarks', 'settings'].includes(State.view)) { $('main').innerHTML = heading(names[State.view], 'Choose a farm in the header to view and manage its records.') + empty('Select a farm', 'Admin can manage one selected farm at a time.'); return; }
   const pages = { dashboard: renderDashboard, accounts: renderAccounts, food: renderFood, tanks: renderTanks, dispersals: renderDispersals, analytics: renderAnalytics, benchmarks: renderBenchmarks, settings: renderSettings };
   $('monitoringDock').append($('countDialog'));
+  State.chartRegistry.clear();
   $('main').innerHTML = (State.farms.find(f=>f.id===State.farm)?.is_demo && State.view!=='settings' ? '<p class="service-status" role="status">SIMULATED DEFENSE DEMO · Recorded clips and inventory changes here are rehearsal data.</p>' : '') + pages[State.view]();
   mountInspector();
   if(displayOpen && document.querySelector('.display-options'))document.querySelector('.display-options').open=true;
@@ -165,7 +213,7 @@ function renderDashboard() {
   const coverage = State.monitoring.coverage.reduce((sum,c) => sum+c.valid_seconds,0), observed = State.monitoring.coverage.reduce((sum,c) => sum+c.observed_seconds,0);
   return heading('Dashboard', 'Understand population changes, losses and feeding needs. Open Tank Management for live cameras.', (s.estimated_mortality_count ? action('Review estimated losses','review-losses','','secondary','mortality') : '')+action('Open tank monitoring','view','tanks','','camera')) + productionPanel() +
     `<div class="kpis">${kpi('Saved population',fmt(s.total_population),State.production.enabled ? 'Automatically reconciled from validated cameras' : 'Saved tank inventory','fish')}${kpi('Estimated mortality today',fmt(s.estimated_mortality_count || 0),'Unexplained population losses; may be corrected','mortality','amber')}${kpi('Confirmed deaths today',fmt(s.confirmed_mortality_count || 0),'Farmer-confirmed records only','mortality','red')}${kpi('Estimated daily feed',fmt(s.total_feed_kg,3)+' kg','Current population x configured feeding inputs','food')}</div>` + engineNotice() +
-    `<div class="grid-two"><section class="panel"><div class="panel-header"><h2>Population trend ${isDemo ? '<span class="pill neutral">Demonstration</span>' : ''}</h2></div>${chart(trends.map(t=>t.label),[{name:'Saved population',color:'#087f8c',values:trends.map(t=>t.population)}],'Saved population over seven days')}</section><section class="panel"><div class="panel-header"><h2>Mortality trend ${isDemo ? '<span class="pill neutral">Demonstration</span>' : ''}</h2></div>${chart(trends.map(t=>t.label),[{name:'Estimated losses',color:'#a86e0a',values:trends.map(t=>t.estimated_mortality)},{name:'Confirmed deaths',color:'#b44f78',values:trends.map(t=>t.confirmed_mortality)}],'Estimated and confirmed daily losses')}</section></div>` +
+    `<div class="grid-two"><section class="panel"><div class="panel-header"><h2>Population trend ${isDemo ? '<span class="pill neutral">Demonstration</span>' : ''}</h2></div>${chart(trends.map(t=>t.label),[{name:'Saved population',color:'#087f8c',values:trends.map(t=>t.population)}],'Saved population over seven days','',{id:'dash-population',defaultMode:'area'})}</section><section class="panel"><div class="panel-header"><h2>Mortality trend ${isDemo ? '<span class="pill neutral">Demonstration</span>' : ''}</h2></div>${chart(trends.map(t=>t.label),[{name:'Estimated losses',color:'#a86e0a',values:trends.map(t=>t.estimated_mortality)},{name:'Confirmed deaths',color:'#b44f78',values:trends.map(t=>t.confirmed_mortality)}],'Estimated and confirmed daily losses','',{id:'dash-mortality',defaultMode:'area'})}</section></div>` +
     `<section class="panel"><div class="panel-header"><h2>Farm insights & monitoring health</h2></div><div class="labelled-value"><span>Background monitoring</span><strong>${running} / ${monitorTanks().length} tanks</strong></div><div class="labelled-value"><span>Reliable frames during observed time today</span><strong>${observed ? fmt(coverage/observed*100,1)+'%' : 'No observations'}</strong></div><p>${s.estimated_mortality_count ? 'Some losses are estimated. Record any dispersal to explain removals and correct mortality.' : 'No unexplained losses have been recorded today.'}</p><p>${monitorTanks().some(t=>t.capacity_pct>100) ? 'A tank exceeds its configured capacity. Review its population and planned dispersal.' : 'Saved populations are within configured tank capacities.'}</p><p class="muted">Coverage describes recorded observation time, not a guarantee of an entire day. Daily loss rate includes estimates: ${pct(s.mortality_rate_pct)}.</p></section>` + monitoringAlerts();
 }
 function productionPanel() { if(State.user.role!=='admin')return ''; const on=State.production.enabled; return `<section class="panel production-panel"><div class="panel-header"><div><h2>Production Mode <span class="pill ${on ? '' : 'neutral'}">${on ? 'On' : 'Off'}</span></h2><p>${on ? 'Aquarium cameras take periodic snapshots even when the browser is closed. Reliable censuses update saved population and estimated losses.' : 'Demonstration sources are available. Camera estimates do not automatically change inventory.'}</p></div>${action(on ? 'Turn Production Mode off' : 'Turn Production Mode on','production-toggle','','secondary','camera')}</div><p class="muted">Adjust snapshot and reconciliation timing in Settings. Windows startup: ${State.production.startup_configured ? 'configured; starts only when Production Mode is on' : 'not configured; Admin setup required'}.</p></section>`; }
@@ -243,8 +291,10 @@ function monitoringAlerts() { return `<section class="panel"><div class="panel-h
 function engineNotice() { return State.engine?.status==='ready' ? '' : `<p class="service-status" role="status">${State.engine?.status==='degraded' ? 'Counting service: reduced coverage. Ask Admin to check it.' : 'Counting service unavailable. Ask Admin to check it.'}</p>`; }
 function renderAdminDashboard() {
   const data = State.admin || { summary: {}, farms: [] }, s = data.summary;
+  const farmChart = data.farms.length ? `<section class="panel"><div class="panel-header"><div><h2>Saved fish population by farm</h2><p>Compare stocked fish across all registered farms.</p></div></div>${chart(data.farms.map(f => f.name), [{ name: 'Saved fish', color: '#197a60', values: data.farms.map(f => f.summary.total_population || 0) }], 'Saved fish population by farm', '', { id: 'admin-farms', defaultMode: 'bar', categorical: true, forceDemo: false })}</section>` : '';
   return heading('Farm administration', 'Review all farms, follow recording gaps, and open a farm to manage its records.', action('Create farmer account', 'account-new', '', '', 'plus')) + productionPanel() +
     `<div class="kpis">${kpi('Registered farms', fmt(s.total_farms), 'Includes the preserved existing farm', 'accounts')}${kpi('Saved fish population', fmt(s.total_population), 'Across all farm inventories', 'fish')}${kpi("Today's mortality", pct(s.mortality_rate_pct), 'Includes estimates; weighted across observed farms', 'mortality', 'red')}${kpi('Tanks without observations', fmt(s.missing_checks), 'No recorded mortality observation today', 'analytics', 'amber')}</div>` + engineNotice() +
+    farmChart +
     `<section class="panel"><div class="panel-header"><div><h2>Farm overview</h2><p>Only Admin can see this combined view.</p></div>${action('Refresh', 'refresh', '', 'secondary small')}</div>` + table(['Farm', 'Saved fish', 'Estimated feed / day', 'Mortality today', 'Observed tanks', 'Manage'], data.farms.map(f => `<tr><td><strong>${escapeHTML(f.name)}</strong></td><td>${fmt(f.summary.total_population)}</td><td>${fmt(f.summary.total_feed_kg, 3)} kg</td><td>${pct(f.summary.mortality_rate_pct)}</td><td>${f.summary.mortality_checked_tanks}/${f.summary.mortality_expected_tanks}</td><td>${action('Open farm', 'farm', f.id, 'secondary small', 'arrow')}</td></tr>`)) + '</section>';
 }
 function tankCard(t, full = true) {
@@ -260,16 +310,169 @@ function renderTanks() {
 }
 function renderFood() {
   const tanks = monitorTanks(), total = tanks.reduce((sum,t) => sum+t.daily_feed_kg,0), biomass = tanks.reduce((sum,t) => sum+t.biomass_kg,0);
+  const foodChart = tanks.length ? `<section class="panel"><div class="panel-header"><div><h2>Daily feed distribution by tank</h2><p>Compare daily feed requirements across active tanks.</p></div></div>${chart(tanks.map(t => t.name), [{ name: 'Daily feed', color: '#197a60', values: tanks.map(t => Number((t.daily_feed_kg || 0).toFixed(3))) }], 'Daily feed distribution by tank', ' kg', { id: 'food-share', defaultMode: 'bar', categorical: true, forceDemo: false })}</section>` : '';
   return heading('Food Management', 'Plan feed from saved population and your configured feeding settings.', action('Edit tank settings', 'view', 'tanks', 'secondary', 'tanks')) +
     `<div class="kpis">${kpi('Estimated feed today', fmt(total,3)+' kg', 'Total daily requirements across active tanks', 'food')}${kpi('Seven-day feed estimate', fmt(total*7,3)+' kg', 'Assumes unchanged stock, weight and feeding rate', 'food', 'amber')}${kpi('Estimated biomass', fmt(biomass,3)+' kg', 'Saved fish x configured average weight', 'fish')}${kpi('Tanks in the feed plan', fmt(tanks.length), 'Archived tanks are excluded', 'tanks')}</div>` +
+    foodChart +
     `<section class="panel"><div class="panel-header"><div><h2>Today's estimated feed requirements</h2><p>Saved fish &times; configured weight &divide; 1,000 &times; daily feeding percentage</p></div></div>${table(['Tank','Saved fish','Configured average weight','Daily rate','Daily requirement','Share of daily feed'], tanks.map(t => `<tr><td><strong>${escapeHTML(t.name)}</strong><small>${escapeHTML(t.tank_id)}</small></td><td>${fmt(t.current_count)}</td><td>${fmt(t.avg_weight_g,3)} g</td><td>${fmt(t.feed_rate_pct*100,1)}%</td><td><strong>${fmt(t.daily_feed_kg,3)} kg</strong></td><td>${total ? fmt(t.daily_feed_kg/total*100,1)+'%' : '\u2014'}</td></tr>`), 'Add a tank to build your feed plan.')}</section>` +
     `<div class="grid-two"><section class="panel"><div class="panel-header"><h2>Feed planning insights</h2></div>${tanks.filter(t => t.current_count>0).sort((a,b) => b.daily_feed_kg-a.daily_feed_kg).map(t => `<div class="labelled-value"><div><strong>${escapeHTML(t.name)}</strong><small>${fmt(t.biomass_kg,3)} kg estimated biomass &middot; ${fmt(t.feed_rate_pct*100,1)}% daily rate</small></div><strong>${fmt(t.daily_feed_kg*7,3)} kg / 7 days</strong></div>`).join('') || empty('No stocked tanks yet','Saved stock provides the basis for feed estimates.')}</section><section class="panel feed-guidance"><h2>Understand your estimate</h2><p>Requirements use saved population. In Production Mode, validated whole-tank cameras automatically reconcile this population.</p><p>Configured average weight is a manual feeding input. Review it when fish grow, and adjust the feeding percentage in Tank Management.</p><p>The seven-day estimate uses today's settings; it does not predict growth or future stock changes.</p></section></div>`;
 }
 function dispersalTable(records) { return table(['Date', 'Reference', 'Tank', 'Recipient', 'Activity', 'Fish', 'Sales revenue'], records.map(d => `<tr><td>${escapeHTML(d.timestamp)}</td><td>${escapeHTML(d.dispersal_id)}</td><td>${escapeHTML(State.report?.tanks.find(t => t.tank_id === d.tank_id)?.name || d.tank_id)}</td><td>${escapeHTML(d.recipient)}</td><td>${d.type === 'sale' ? 'Sale' : 'Transfer'}</td><td>${fmt(d.count)}</td><td>${d.type === 'sale' ? money(d.total_revenue_php) : '—'}</td></tr>`), 'No dispersals recorded.'); }
 function renderDispersals() { const s = State.report?.summary || {}; return heading('Dispersal Management', 'Record sales or transfers. Confirm quantities before fish are deducted from saved stock.', action('Record dispersal', 'dispersal-new', '', '', 'plus')) + `<div class="kpis">${kpi('Fish dispersed', fmt(s.total_dispersed_count), 'All recorded sales and transfers', 'dispersals')}${kpi('Recorded sales revenue', money(s.dispersal_earnings), 'Sales only; transfers do not earn revenue', 'analytics')}${kpi('Saved population', fmt(s.total_population), 'Fish remaining in active tanks', 'fish')}${kpi('Confirmed deaths today', fmt(s.confirmed_mortality_count), 'Deaths are recorded separately from dispersal', 'mortality', 'red')}</div><section class="panel"><div class="panel-header"><h2>Dispersal ledger</h2>${download('Export farm report', '/api/reports/export/csv')}</div>${dispersalTable(State.report?.dispersals || [])}</section>`; }
-function chart(labels, datasets, description, suffix = '') {
+const CHART_W = 720, CHART_H = 230, CHART_L = 52, CHART_T = 16, CHART_B = 36, CHART_R = 14;
+const CHART_PW = CHART_W - CHART_L - CHART_R, CHART_PH = CHART_H - CHART_T - CHART_B;
+
+function chartX(index, count, mode) {
+  if (mode === 'bar') return CHART_L + (index + 0.5) * (CHART_PW / Math.max(1, count));
+  return CHART_L + (count <= 1 ? CHART_PW / 2 : index * CHART_PW / (count - 1));
+}
+function chartY(value, max) {
+  return CHART_T + CHART_PH - (Math.max(0, value) / Math.max(1e-6, max)) * CHART_PH;
+}
+function formatChartVal(value, suffix = '') {
+  if (value == null) return 'No record';
+  const num = Number(value);
+  const digits = suffix === '%' ? 2 : (Number.isInteger(num) ? 0 : (Math.abs(num) < 10 ? 3 : 2));
+  return fmt(num, digits) + suffix;
+}
+function buildChartInnerHTML(chartId) {
+  const cfg = State.chartRegistry.get(chartId);
+  if (!cfg) return '';
+  let pref = State.chartPrefs[chartId];
+  if (!pref) {
+    pref = { mode: cfg.defaultMode || 'area', hidden: new Set(), zoom: null };
+    State.chartPrefs[chartId] = pref;
+  }
+  if (pref.zoom && (pref.zoom[0] < 0 || pref.zoom[1] >= cfg.labels.length || pref.zoom[1] - pref.zoom[0] < 1)) {
+    pref.zoom = null;
+  }
+  const [zStart, zEnd] = pref.zoom || [0, Math.max(0, cfg.labels.length - 1)];
+  const vLabels = cfg.labels.slice(zStart, zEnd + 1);
+  const vDatasets = cfg.datasets.map((d, idx) => ({
+    ...d,
+    idx,
+    hidden: pref.hidden.has(idx),
+    values: d.values.slice(zStart, zEnd + 1)
+  }));
+  const visibleDatasets = vDatasets.filter(d => !d.hidden);
+  const activeDatasets = visibleDatasets.length ? visibleDatasets : vDatasets.slice(0, 1);
+  const allVals = activeDatasets.flatMap(d => d.values.filter(v => v != null));
+  const rawMax = allVals.length ? Math.max(...allVals) : 1;
+  const max = (rawMax > 0 ? rawMax : 1) * 1.12;
+  const mode = pref.mode;
+
+  const primary = activeDatasets[0];
+  let latestVal = null;
+  if (primary) {
+    for (let i = primary.values.length - 1; i >= 0; i--) {
+      if (primary.values[i] != null) { latestVal = primary.values[i]; break; }
+    }
+  }
+  const peakVal = allVals.length ? Math.max(...allVals) : null;
+  const statsHTML = `<div class="chart-summary-stats">` +
+    (latestVal != null ? `<span>Latest: <strong>${escapeHTML(formatChartVal(latestVal, cfg.suffix))}</strong></span>` : '') +
+    (peakVal != null ? `<span>Peak: <strong>${escapeHTML(formatChartVal(peakVal, cfg.suffix))}</strong></span>` : '') +
+    (pref.zoom ? `<span>Showing <strong>${vLabels.length}</strong> of ${cfg.labels.length}</span>` : '') +
+    `</div>`;
+
+  const modeButtons = [['area', 'Area', 'chartArea'], ['line', 'Line', 'chartLine'], ['bar', 'Bar', 'chartBar']].map(([m, label, ic]) =>
+    `<button type="button" class="chart-mode-btn${mode === m ? ' active' : ''}" data-chart-mode="${m}" aria-pressed="${mode === m}">${icon(ic)}<span>${label}</span></button>`
+  ).join('');
+  const toolbar = `<div class="chart-toolbar">${statsHTML}<div class="chart-actions">${pref.zoom ? `<button type="button" class="chart-reset-zoom" data-chart-reset="${escapeHTML(chartId)}">${icon('zoomReset')}<span>Reset zoom</span></button>` : ''}<div class="chart-mode-group" role="group" aria-label="Chart style">${modeButtons}</div></div></div>`;
+
+  let svg = `<svg viewBox="0 0 ${CHART_W} ${CHART_H}" role="img" aria-label="${escapeHTML(cfg.description)}"><title>${escapeHTML(cfg.description)}</title>`;
+  if (mode === 'area') {
+    svg += '<defs>' + activeDatasets.map(d => `<linearGradient id="grad-${escapeHTML(chartId)}-${d.idx}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${d.color}" stop-opacity="0.26"/><stop offset="100%" stop-color="${d.color}" stop-opacity="0.02"/></linearGradient>`).join('') + '</defs>';
+  }
+  const tickDigits = max < 10 ? 2 : (cfg.suffix ? 1 : 0);
+  for (let i = 0; i <= 4; i++) {
+    const yy = CHART_T + CHART_PH * i / 4;
+    svg += `<line x1="${CHART_L}" y1="${yy.toFixed(1)}" x2="${CHART_W - CHART_R}" y2="${yy.toFixed(1)}" stroke="${i === 4 ? '#cfd9ce' : '#e7eee5'}"/>` +
+      `<text x="${CHART_L - 8}" y="${(yy + 4).toFixed(1)}" text-anchor="end" fill="#718274" font-size="10">${fmt(max * (1 - i / 4), tickDigits)}${cfg.suffix}</text>`;
+  }
+  const step = Math.max(1, Math.ceil(vLabels.length / 6));
+  vLabels.forEach((label, i) => {
+    if (i === 0 || i === vLabels.length - 1 || i % step === 0) {
+      const shortLabel = label.length > 14 ? label.slice(0, 13) + '…' : label;
+      svg += `<text x="${chartX(i, vLabels.length, mode).toFixed(1)}" y="${CHART_H - 9}" text-anchor="middle" fill="#718274" font-size="10">${escapeHTML(shortLabel)}</text>`;
+    }
+  });
+
+  if (mode === 'bar') {
+    const nVis = Math.max(1, activeDatasets.length);
+    const slotW = CHART_PW / Math.max(1, vLabels.length);
+    const groupW = Math.min(slotW * 0.72, 56);
+    const gap = nVis > 1 ? 3 : 0;
+    const barW = Math.max(4, (groupW - gap * (nVis - 1)) / nVis);
+    const baseY = CHART_T + CHART_PH;
+    activeDatasets.forEach((d, vi) => {
+      svg += `<g class="chart-series" data-series-idx="${d.idx}">`;
+      d.values.forEach((v, i) => {
+        if (v == null) return;
+        const cx = chartX(i, vLabels.length, 'bar');
+        const bx = cx - groupW / 2 + vi * (barW + gap);
+        const by = chartY(v, max);
+        const bh = Math.max(v > 0 ? 2 : 0, baseY - by);
+        svg += `<rect class="chart-bar" data-idx="${i}" x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${d.color}" opacity="0.9" tabindex="0"><title>${escapeHTML(d.name)} · ${escapeHTML(vLabels[i])}: ${escapeHTML(formatChartVal(v, cfg.suffix))}</title></rect>`;
+      });
+      svg += '</g>';
+    });
+  } else {
+    const baseY = (CHART_T + CHART_PH).toFixed(1);
+    activeDatasets.forEach(d => {
+      svg += `<g class="chart-series" data-series-idx="${d.idx}">`;
+      let segment = [];
+      let segXs = [];
+      const flush = () => {
+        if (segment.length >= 2) {
+          if (mode === 'area') {
+            svg += `<polygon points="${segXs[0]},${baseY} ${segment.join(' ')} ${segXs[segXs.length - 1]},${baseY}" fill="url(#grad-${escapeHTML(chartId)}-${d.idx})"/>`;
+          }
+          svg += `<polyline points="${segment.join(' ')}" fill="none" stroke="${d.color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+        }
+        segment = [];
+        segXs = [];
+      };
+      d.values.forEach((v, i) => {
+        if (v == null) { flush(); return; }
+        const px = chartX(i, vLabels.length, mode).toFixed(1);
+        const py = chartY(v, max).toFixed(1);
+        segment.push(`${px},${py}`);
+        segXs.push(px);
+      });
+      flush();
+      d.values.forEach((v, i) => {
+        if (v != null) {
+          svg += `<circle class="chart-point" data-idx="${i}" cx="${chartX(i, vLabels.length, mode).toFixed(1)}" cy="${chartY(v, max).toFixed(1)}" r="3.8" fill="${d.color}" stroke="white" stroke-width="1.5" tabindex="0"><title>${escapeHTML(d.name)} · ${escapeHTML(vLabels[i])}: ${escapeHTML(formatChartVal(v, cfg.suffix))}</title></circle>`;
+        }
+      });
+      svg += '</g>';
+    });
+  }
+
+  svg += `<line class="chart-crosshair" x1="0" y1="${CHART_T}" x2="0" y2="${CHART_T + CHART_PH}" hidden/>`;
+  svg += `<g class="chart-active-rings"></g>`;
+  svg += `<rect class="chart-brush" x="0" y="${CHART_T}" width="0" height="${CHART_PH}" hidden/>`;
+  svg += `<rect class="chart-hit-area" x="${CHART_L}" y="${CHART_T}" width="${CHART_PW}" height="${CHART_PH}" fill="transparent" tabindex="0" aria-label="Interactive chart area. Hover or click to inspect values, arrow keys to step, or drag to zoom."/>`;
+  svg += '</svg>';
+
+  const legend = `<div class="chart-legend">${vDatasets.map(d => `<button type="button" class="chart-legend-btn${d.hidden ? ' is-hidden' : ''}" data-chart-series="${d.idx}" aria-pressed="${!d.hidden}"><i class="legend-dot" style="background:${d.color}"></i><span>${escapeHTML(d.name)}</span></button>`).join('')}</div>`;
+  const caption = cfg.isDemo
+    ? 'Demonstration view · hover or click points to inspect, drag to zoom, or switch chart type.'
+    : 'Hover or click points to inspect, drag to zoom, or toggle legend items. Gaps indicate unavailable records.';
+
+  cfg.vLabels = vLabels;
+  cfg.activeDatasets = activeDatasets;
+  cfg.max = max;
+  cfg.mode = mode;
+  cfg.zStart = zStart;
+
+  return `${toolbar}<div class="charts" data-chart-plot="${escapeHTML(chartId)}">${svg}<div class="chart-tooltip" hidden></div></div>${legend}<p class="chart-caption">${caption}</p>`;
+}
+
+function chart(labels, datasets, description, suffix = '', options = {}) {
   let values = datasets.flatMap(d => d.values.filter(v => v != null));
-  const isDemo = !State.production?.enabled || State.report?.simulated || State.farms?.find(f => f.id === State.farm)?.is_demo || !values.length;
+  const isDemo = options.forceDemo !== undefined ? options.forceDemo : (!State.production?.enabled || State.report?.simulated || State.farms?.find(f => f.id === State.farm)?.is_demo || !values.length);
   if (!labels || labels.length === 0) {
     labels = Array.from({length: 7}, (_, i) => {
       const d = new Date();
@@ -289,14 +492,300 @@ function chart(labels, datasets, description, suffix = '') {
       return empty('No recorded chart data', 'Missing records are left blank. Enable validated Production monitoring to build trends.');
     }
   }
-  const w = 720, h = 225, left = 48, top = 15, bottom = 34, right = 12, plotW = w - left - right, plotH = h - top - bottom, max = Math.max(1, ...values) * 1.08;
-  const x = i => left + (labels.length === 1 ? plotW / 2 : i * plotW / (labels.length - 1)); const y = v => top + plotH - (v / max) * plotH;
-  let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHTML(description)}"><title>${escapeHTML(description)}</title>`;
-  for (let i = 0; i <= 4; i++) { const yy = top + plotH * i / 4; svg += `<line x1="${left}" y1="${yy}" x2="${w - right}" y2="${yy}" stroke="#e7eee5"/><text x="${left - 8}" y="${yy + 4}" text-anchor="end" fill="#718274" font-size="10">${fmt(max * (1 - i / 4), suffix ? 1 : 0)}${suffix}</text>`; }
-  labels.forEach((label, i) => { if (i === 0 || i === labels.length - 1 || i % Math.max(1, Math.floor(labels.length / 5)) === 0) svg += `<text x="${x(i)}" y="${h - 8}" text-anchor="middle" fill="#718274" font-size="10">${escapeHTML(label)}</text>`; });
-  datasets.forEach(d => { let segment = []; const draw = () => { if (segment.length) svg += `<polyline points="${segment.join(' ')}" fill="none" stroke="${d.color}" stroke-width="2"/>`; segment = []; }; d.values.forEach((v, i) => { if (v == null) { draw(); return; } segment.push(`${x(i)},${y(v)}`); }); draw(); d.values.forEach((v, i) => { if (v != null) svg += `<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="${d.color}" stroke="white" stroke-width="1.5" tabindex="0"><title>${escapeHTML(d.name)} · ${escapeHTML(labels[i])}: ${fmt(v, 2)}${suffix}</title></circle>`; }); });
-  const caption = isDemo ? 'Demonstration view · displaying recent population baseline and active loss estimates.' : 'Hover a point for its recorded value. Gaps indicate unavailable records.';
-  return `<div class="charts">${svg}</svg></div><div class="chart-legend">${datasets.map(d => `<span><i class="legend-dot" style="background:${d.color}"></i>${escapeHTML(d.name)}</span>`).join('')}</div><p class="chart-caption">${caption}</p>`;
+  const chartId = options.id || ('chart-' + (State.chartRegistry.size + 1));
+  State.chartRegistry.set(chartId, {
+    id: chartId,
+    labels,
+    datasets,
+    description,
+    suffix,
+    isDemo,
+    defaultMode: options.defaultMode || 'area',
+    categorical: Boolean(options.categorical),
+    activeIdx: null,
+    pinnedIdx: null
+  });
+  return `<div class="chart-widget" data-chart-id="${escapeHTML(chartId)}">${buildChartInnerHTML(chartId)}</div>`;
+}
+
+let chartsInitialized = false;
+function initChartInteractions() {
+  if (chartsInitialized) return;
+  chartsInitialized = true;
+  const main = $('main');
+  let drag = null;
+
+  function chartMetrics(widget) {
+    const chartsEl = widget?.querySelector('.charts');
+    const svg = chartsEl?.querySelector('svg');
+    if (!chartsEl || !svg) return null;
+    const svgRect = svg.getBoundingClientRect();
+    const hostRect = chartsEl.getBoundingClientRect();
+    const scale = Math.min(svgRect.width / CHART_W, svgRect.height / CHART_H) || 1;
+    const vbLeft = svgRect.left + (svgRect.width - CHART_W * scale) / 2;
+    const vbTop = svgRect.top + (svgRect.height - CHART_H * scale) / 2;
+    return { chartsEl, svg, svgRect, hostRect, scale, vbLeft, vbTop };
+  }
+
+  function nearestIdx(widget, cfg, clientX) {
+    const m = chartMetrics(widget);
+    if (!m || !cfg?.vLabels?.length) return 0;
+    const svgX = (clientX - m.vbLeft) / Math.max(0.01, m.scale);
+    let best = 0, bestDist = Infinity;
+    for (let i = 0; i < cfg.vLabels.length; i++) {
+      const dist = Math.abs(chartX(i, cfg.vLabels.length, cfg.mode) - svgX);
+      if (dist < bestDist) { bestDist = dist; best = i; }
+    }
+    return best;
+  }
+
+  function showAt(widget, chartId, localIdx, pinned = false) {
+    const cfg = State.chartRegistry.get(chartId);
+    const m = chartMetrics(widget);
+    if (!cfg || !m || !cfg.vLabels?.length) return;
+    const idx = Math.max(0, Math.min(cfg.vLabels.length - 1, localIdx));
+    cfg.activeIdx = idx;
+    const xSvg = chartX(idx, cfg.vLabels.length, cfg.mode);
+    const crosshair = m.svg.querySelector('.chart-crosshair');
+    if (crosshair) {
+      crosshair.setAttribute('x1', xSvg.toFixed(1));
+      crosshair.setAttribute('x2', xSvg.toFixed(1));
+      crosshair.removeAttribute('hidden');
+    }
+    const rings = m.svg.querySelector('.chart-active-rings');
+    let sumY = 0, countY = 0;
+    if (rings) {
+      rings.innerHTML = cfg.activeDatasets.map(d => {
+        const v = d.values[idx];
+        if (v == null) return '';
+        const cy = chartY(v, cfg.max);
+        sumY += cy; countY++;
+        return `<circle class="chart-active-ring" cx="${xSvg.toFixed(1)}" cy="${cy.toFixed(1)}" r="6.5" stroke="${d.color}"/>`;
+      }).join('');
+    }
+    const tooltip = m.chartsEl.querySelector('.chart-tooltip');
+    if (!tooltip) return;
+    const rows = cfg.activeDatasets.map(d => {
+      const v = d.values[idx];
+      let deltaHTML = '';
+      if (v != null && idx > 0) {
+        let prev = null;
+        for (let k = idx - 1; k >= 0; k--) {
+          if (d.values[k] != null) { prev = d.values[k]; break; }
+        }
+        if (prev != null) {
+          const diff = v - prev;
+          if (Math.abs(diff) > 1e-6) {
+            const sign = diff > 0 ? '+' : '';
+            deltaHTML = `<span class="chart-tooltip-delta ${diff > 0 ? 'up' : 'down'}">(${sign}${escapeHTML(formatChartVal(diff, cfg.suffix))})</span>`;
+          }
+        }
+      }
+      return `<div class="chart-tooltip-row"><span class="chart-tooltip-name"><i class="legend-dot" style="background:${d.color}"></i>${escapeHTML(d.name)}</span><span class="chart-tooltip-val">${escapeHTML(formatChartVal(v, cfg.suffix))}${deltaHTML}</span></div>`;
+    }).join('');
+    tooltip.innerHTML = `<div class="chart-tooltip-head"><span>${escapeHTML(cfg.vLabels[idx])}</span>${pinned ? '<span class="chart-tooltip-pin">Pinned</span>' : ''}</div>${rows}`;
+    tooltip.hidden = false;
+
+    const ttRect = tooltip.getBoundingClientRect();
+    const xPx = (m.vbLeft - m.hostRect.left) + xSvg * m.scale;
+    const avgYSvg = countY ? (sumY / countY) : (CHART_T + CHART_PH / 2);
+    const yPx = (m.vbTop - m.hostRect.top) + avgYSvg * m.scale;
+    let leftPx = xPx + 14;
+    if (leftPx + ttRect.width > m.hostRect.width - 8) leftPx = xPx - ttRect.width - 14;
+    leftPx = Math.max(8, Math.min(m.hostRect.width - ttRect.width - 8, leftPx));
+    const topPx = Math.max(8, Math.min(m.hostRect.height - ttRect.height - 8, yPx - ttRect.height / 2));
+    tooltip.style.left = `${Math.round(leftPx)}px`;
+    tooltip.style.top = `${Math.round(topPx)}px`;
+  }
+
+  function hideOverlay(widget, chartId) {
+    const cfg = State.chartRegistry.get(chartId);
+    if (cfg?.pinnedIdx != null) { showAt(widget, chartId, cfg.pinnedIdx, true); return; }
+    const crosshair = widget?.querySelector('.chart-crosshair');
+    if (crosshair) crosshair.setAttribute('hidden', '');
+    const rings = widget?.querySelector('.chart-active-rings');
+    if (rings) rings.innerHTML = '';
+    const tooltip = widget?.querySelector('.chart-tooltip');
+    if (tooltip) tooltip.hidden = true;
+  }
+
+  function redrawChart(chartId) {
+    const widget = main.querySelector(`[data-chart-id="${CSS.escape(chartId)}"]`);
+    if (!widget) return;
+    widget.innerHTML = buildChartInnerHTML(chartId);
+    const cfg = State.chartRegistry.get(chartId);
+    if (cfg?.pinnedIdx != null && cfg.pinnedIdx < cfg.vLabels.length) {
+      showAt(widget, chartId, cfg.pinnedIdx, true);
+    }
+  }
+
+  main.addEventListener('click', e => {
+    const modeBtn = e.target.closest('[data-chart-mode]');
+    if (modeBtn) {
+      const widget = modeBtn.closest('[data-chart-id]');
+      const chartId = widget?.dataset.chartId;
+      if (!chartId || !State.chartRegistry.has(chartId)) return;
+      State.chartPrefs[chartId].mode = modeBtn.dataset.chartMode;
+      State.chartRegistry.get(chartId).pinnedIdx = null;
+      redrawChart(chartId);
+      return;
+    }
+    const resetBtn = e.target.closest('[data-chart-reset]');
+    if (resetBtn) {
+      const chartId = resetBtn.dataset.chartReset;
+      if (!chartId || !State.chartPrefs[chartId]) return;
+      State.chartPrefs[chartId].zoom = null;
+      if (State.chartRegistry.has(chartId)) State.chartRegistry.get(chartId).pinnedIdx = null;
+      redrawChart(chartId);
+      return;
+    }
+    const legendBtn = e.target.closest('[data-chart-series]');
+    if (legendBtn) {
+      const widget = legendBtn.closest('[data-chart-id]');
+      const chartId = widget?.dataset.chartId;
+      const cfg = State.chartRegistry.get(chartId);
+      const pref = State.chartPrefs[chartId];
+      if (!cfg || !pref) return;
+      const sIdx = Number(legendBtn.dataset.chartSeries);
+      if (pref.hidden.has(sIdx)) pref.hidden.delete(sIdx);
+      else if (cfg.datasets.length - pref.hidden.size <= 1) { toast('Keep at least one series visible.'); return; }
+      else pref.hidden.add(sIdx);
+      redrawChart(chartId);
+    }
+  });
+
+  main.addEventListener('pointerdown', e => {
+    const hit = e.target.closest('.chart-hit-area');
+    if (!hit || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const widget = hit.closest('[data-chart-id]');
+    const chartId = widget?.dataset.chartId;
+    const cfg = State.chartRegistry.get(chartId);
+    const m = chartMetrics(widget);
+    if (!cfg || !m) return;
+    const svgX = Math.max(CHART_L, Math.min(CHART_L + CHART_PW, (e.clientX - m.vbLeft) / Math.max(0.01, m.scale)));
+    drag = {
+      chartId, widget, hit,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startSvgX: svgX,
+      startIdx: nearestIdx(widget, cfg, e.clientX),
+      moved: false
+    };
+    try { hit.setPointerCapture(e.pointerId); } catch (_) { }
+  });
+
+  main.addEventListener('pointermove', e => {
+    if (drag) {
+      const cfg = State.chartRegistry.get(drag.chartId);
+      const m = chartMetrics(drag.widget);
+      if (!cfg || !m) return;
+      if (Math.abs(e.clientX - drag.startClientX) > 10 && cfg.vLabels.length >= 4) {
+        drag.moved = true;
+        const curSvgX = Math.max(CHART_L, Math.min(CHART_L + CHART_PW, (e.clientX - m.vbLeft) / Math.max(0.01, m.scale)));
+        const brush = m.svg.querySelector('.chart-brush');
+        if (brush) {
+          brush.setAttribute('x', Math.min(drag.startSvgX, curSvgX).toFixed(1));
+          brush.setAttribute('width', Math.abs(curSvgX - drag.startSvgX).toFixed(1));
+          brush.removeAttribute('hidden');
+        }
+      }
+      return;
+    }
+    const hit = e.target.closest('.chart-hit-area');
+    if (!hit || e.pointerType === 'touch') return;
+    const widget = hit.closest('[data-chart-id]');
+    const chartId = widget?.dataset.chartId;
+    const cfg = State.chartRegistry.get(chartId);
+    if (!cfg || cfg.pinnedIdx != null) return;
+    showAt(widget, chartId, nearestIdx(widget, cfg, e.clientX), false);
+  });
+
+  function finishDrag(e) {
+    if (!drag) return;
+    const d = drag; drag = null;
+    try { d.hit.releasePointerCapture(e.pointerId); } catch (_) { }
+    const brush = d.widget.querySelector('.chart-brush');
+    if (brush) brush.setAttribute('hidden', '');
+    const cfg = State.chartRegistry.get(d.chartId);
+    if (!cfg) return;
+    if (d.moved) {
+      const endIdx = nearestIdx(d.widget, cfg, e.clientX);
+      const lo = Math.min(d.startIdx, endIdx), hi = Math.max(d.startIdx, endIdx);
+      if (hi - lo >= 1) {
+        const base = cfg.zStart || 0;
+        State.chartPrefs[d.chartId].zoom = [base + lo, base + hi];
+        cfg.pinnedIdx = null;
+        redrawChart(d.chartId);
+        return;
+      }
+    }
+    cfg.pinnedIdx = cfg.pinnedIdx === d.startIdx ? null : d.startIdx;
+    if (cfg.pinnedIdx != null) showAt(d.widget, d.chartId, cfg.pinnedIdx, true);
+    else if (e.pointerType === 'touch') hideOverlay(d.widget, d.chartId);
+    else showAt(d.widget, d.chartId, d.startIdx, false);
+  }
+  main.addEventListener('pointerup', finishDrag);
+  main.addEventListener('pointercancel', finishDrag);
+
+  main.addEventListener('pointerover', e => {
+    const legendBtn = e.target.closest('[data-chart-series]');
+    if (legendBtn) {
+      const widget = legendBtn.closest('[data-chart-id]');
+      const sIdx = legendBtn.dataset.chartSeries;
+      widget?.querySelectorAll('.chart-series').forEach(g => g.classList.toggle('is-dimmed', g.dataset.seriesIdx !== sIdx));
+    }
+    const point = e.target.closest('.chart-point, .chart-bar');
+    if (point) {
+      const widget = point.closest('[data-chart-id]');
+      const chartId = widget?.dataset.chartId;
+      const cfg = State.chartRegistry.get(chartId);
+      if (cfg && cfg.pinnedIdx == null) showAt(widget, chartId, Number(point.dataset.idx), false);
+    }
+  });
+
+  main.addEventListener('pointerout', e => {
+    const legendBtn = e.target.closest('[data-chart-series]');
+    if (legendBtn && !legendBtn.contains(e.relatedTarget)) {
+      const widget = legendBtn.closest('[data-chart-id]');
+      widget?.querySelectorAll('.chart-series').forEach(g => g.classList.remove('is-dimmed'));
+    }
+    const plot = e.target.closest('.charts');
+    if (plot && !plot.contains(e.relatedTarget) && !drag) {
+      const widget = plot.closest('[data-chart-id]');
+      hideOverlay(widget, widget?.dataset.chartId);
+    }
+  });
+
+  main.addEventListener('focusin', e => {
+    const point = e.target.closest('.chart-point, .chart-bar');
+    if (!point) return;
+    const widget = point.closest('[data-chart-id]');
+    const chartId = widget?.dataset.chartId;
+    if (chartId) showAt(widget, chartId, Number(point.dataset.idx), false);
+  });
+
+  main.addEventListener('focusout', e => {
+    const widget = e.target.closest('[data-chart-id]');
+    if (widget && !widget.contains(e.relatedTarget)) hideOverlay(widget, widget.dataset.chartId);
+  });
+
+  main.addEventListener('keydown', e => {
+    const widget = e.target.closest('[data-chart-id]');
+    if (!widget || !e.target.closest('.charts')) return;
+    const chartId = widget.dataset.chartId;
+    const cfg = State.chartRegistry.get(chartId);
+    if (!cfg || !cfg.vLabels?.length) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const cur = cfg.activeIdx ?? (e.key === 'ArrowRight' ? -1 : cfg.vLabels.length);
+      const next = Math.max(0, Math.min(cfg.vLabels.length - 1, cur + (e.key === 'ArrowRight' ? 1 : -1)));
+      cfg.pinnedIdx = next;
+      showAt(widget, chartId, next, true);
+    } else if (e.key === 'Escape') {
+      cfg.pinnedIdx = null;
+      hideOverlay(widget, chartId);
+    }
+  });
 }
 function renderAnalytics() {
   const m = State.mortality || { summary: {}, records: [], tank_series: {}, timeline: [] }, s = m.summary;
@@ -329,7 +818,7 @@ function renderAnalytics() {
     }));
   }
   return heading('Analytics & Reports', 'Review recorded population and losses, feeding requirements, and dispersal records in one place.', (s.estimated_mortality_count ? action('Review estimated losses','review-losses','','secondary','mortality') : '')+download('Export farm report', '/api/reports/export/csv')) +
-    `<section class="panel"><div class="panel-header"><div><h2>Population & mortality ${isDemo ? '<span class="pill neutral">Demonstration</span>' : ''}</h2><p>Daily loss rate includes estimated losses and confirmed deaths ÷ (opening fish + incoming fish that day) × 100</p></div>${download('Export filtered mortality', '/api/analytics/mortality/export/csv?' + params)}</div><div class="filters"><label>Tank<select id="filterTank">${tankOptions(State.filters.tank_id, true)}</select></label><label>Period<select id="filterDays">${[7, 14, 30, 90].map(n => `<option value="${n}" ${n === Number(State.filters.days) ? 'selected' : ''}>${n} days</option>`).join('')}</select></label><label>Record filter<select id="filterSeverity">${[['all', 'All records'], ['normal', 'Below 1%'], ['elevated', '1% to 3%'], ['critical', 'Above 3%'], ['unrecorded', 'Rate unavailable']].map(([v, l]) => `<option value="${v}" ${v === State.filters.severity ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label>Chart<select id="filterMetric">${[['mortality_rate', 'Daily loss rate'], ['population', 'Saved population'], ['mortality_count', 'Losses including estimates']].map(([v, l]) => `<option value="${v}" ${v === metric ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>${chart(timeline, datasets, metric === 'population' ? 'Recorded tank population' : metric === 'mortality_count' ? 'Daily losses including estimates' : 'Daily mortality rates', metric === 'mortality_rate' ? '%' : '')}</section>` +
+    `<section class="panel"><div class="panel-header"><div><h2>Population & mortality ${isDemo ? '<span class="pill neutral">Demonstration</span>' : ''}</h2><p>Daily loss rate includes estimated losses and confirmed deaths ÷ (opening fish + incoming fish that day) × 100</p></div>${download('Export filtered mortality', '/api/analytics/mortality/export/csv?' + params)}</div><div class="filters"><label>Tank<select id="filterTank">${tankOptions(State.filters.tank_id, true)}</select></label><label>Period<select id="filterDays">${[7, 14, 30, 90].map(n => `<option value="${n}" ${n === Number(State.filters.days) ? 'selected' : ''}>${n} days</option>`).join('')}</select></label><label>Record filter<select id="filterSeverity">${[['all', 'All records'], ['normal', 'Below 1%'], ['elevated', '1% to 3%'], ['critical', 'Above 3%'], ['unrecorded', 'Rate unavailable']].map(([v, l]) => `<option value="${v}" ${v === State.filters.severity ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label>Chart<select id="filterMetric">${[['mortality_rate', 'Daily loss rate'], ['population', 'Saved population'], ['mortality_count', 'Losses including estimates']].map(([v, l]) => `<option value="${v}" ${v === metric ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>${chart(timeline, datasets, metric === 'population' ? 'Recorded tank population' : metric === 'mortality_count' ? 'Daily losses including estimates' : 'Daily mortality rates', metric === 'mortality_rate' ? '%' : '', { id: 'analytics-main', defaultMode: 'area' })}</section>` +
     `<div class="kpis">${kpi('Losses including estimates', fmt(s.total_mortalities), 'Within selected dates and filters', 'mortality', 'red')}${kpi('Weighted daily mortality', pct(s.avg_mortality_rate_pct), 'Recorded deaths ÷ recorded fish-days', 'analytics')}${kpi('Daily check coverage', `${s.recorded_days || 0} / ${s.expected_days || 0}`, 'Recorded tank-days / possible tank-days', 'tanks', 'amber')}${kpi('Highest recorded rate', pct(s.peak_rate_pct), s.peak_date === 'N/A' ? 'No recorded rate' : `${s.peak_tank} · ${s.peak_date}`, 'mortality')}</div>` +
     `<section class="panel"><div class="panel-header"><h2>Daily mortality records</h2></div>${table(['Date', 'Tank', 'Opening fish', 'Incoming fish', 'Estimated losses', 'Confirmed deaths', 'Daily loss rate', 'Observation status'], m.records.map(r => `<tr><td>${escapeHTML(r.date)}</td><td>${escapeHTML(r.tank_name)}</td><td>${fmt(r.opening_population)}</td><td>${fmt(r.additions)}</td><td>${r.mortality_count == null ? 'Unavailable' : fmt(r.estimated_mortality_count)}</td><td>${fmt(r.confirmed_mortality_count)}</td><td>${pct(r.mortality_rate_pct)}</td><td><span class="pill ${r.severity === 'critical' ? 'red' : r.severity === 'elevated' ? 'amber' : r.severity === 'unrecorded' ? 'neutral' : ''}">${escapeHTML(r.status_label)}</span></td></tr>`))}<p class="chart-caption">A saved inventory correction makes that day's denominator unavailable. Historical openings are never invented.</p></section>` +
     `<section class="panel"><div class="panel-header"><h2>Saved tank inventory & feed estimates</h2></div>${table(['Tank', 'Fish', 'Biomass estimate', 'Feed rate', 'Daily feed estimate'], (State.report?.tanks || []).map(t => `<tr><td>${escapeHTML(t.name)}</td><td>${fmt(t.current_count)}</td><td>${fmt(t.biomass_kg, 3)} kg</td><td>${fmt(t.feed_rate_pct * 100, 1)}%</td><td>${fmt(t.daily_feed_kg, 3)} kg</td></tr>`))}</section><section class="panel"><div class="panel-header"><h2>Dispersal report</h2></div>${dispersalTable(State.report?.dispersals || [])}</section>`;
@@ -341,7 +830,13 @@ function renderBenchmarks() {
     `<section class="panel"><div class="panel-header"><div><h2>Check counting against a known image</h2><p>Provide a manually verified count. Optional annotations allow box-matching metrics.</p></div>${action('Evaluate an image', 'benchmark-new', '', '', 'benchmarks')}</div></section><section class="panel"><div class="panel-header"><h2>Evaluation history</h2>${action('Refresh', 'refresh', '', 'secondary small')}</div>${batches.length ? batches.map(b => { const engines = b.models_list || Object.values(b.models || {}); return `<div class="section-header"><h3>${escapeHTML(b.source_name || 'Recorded image')}</h3><span class="muted">${escapeHTML(b.timestamp || b.batch_id)}</span></div>${table(['Engine', 'Actual fish', 'Counted fish', 'Count error', 'Precision', 'Recall', 'F1', 'Detection time'], engines.map(e => `<tr><td>${escapeHTML(e.model_name)}</td><td>${fmt(e.actual_count)}</td><td>${fmt(e.predicted_count)}</td><td>${fmt(e.mae, 2)}</td><td>${fmt(e.precision * 100, 1)}%</td><td>${fmt(e.recall * 100, 1)}%</td><td>${fmt((e.f1_score ?? e.f1) * 100, 1)}%</td><td>${fmt(e.inference_ms, 1)} ms</td></tr>`))}`; }).join('') : empty('No evaluations recorded', 'Evaluate an image with a known fish count to compare counting results.')}</section>`;
 }
 function fieldHelp(label,help) { return help ? `<button type="button" class="field-help" aria-label="Help for ${escapeHTML(label)}" data-tooltip="${escapeHTML(help)}">?</button>` : ''; }
-function field(name, label, value = '', type = 'text', extra = '', help = '') { return `<label class="field"><span class="field-title">${escapeHTML(label)}${fieldHelp(label,help)}</span><input name="${name}" aria-label="${escapeHTML(label)}" type="${type}" value="${escapeHTML(value)}" ${extra}></label>`; }
+function field(name, label, value = '', type = 'text', extra = '', help = '') {
+  const input = `<input name="${name}" aria-label="${escapeHTML(label)}" type="${type}" value="${escapeHTML(value)}" ${extra}>`;
+  if (type === 'password') {
+    return `<label class="field"><span class="field-title">${escapeHTML(label)}${fieldHelp(label,help)}</span><span class="password-wrap">${input}<button type="button" class="password-toggle" data-password-toggle aria-label="Show password" aria-pressed="false" data-tooltip="Show password">${icon('eye')}</button></span></label>`;
+  }
+  return `<label class="field"><span class="field-title">${escapeHTML(label)}${fieldHelp(label,help)}</span>${input}</label>`;
+}
 function select(name, label, options, help = '') { return `<label class="field"><span class="field-title">${escapeHTML(label)}${fieldHelp(label,help)}</span><select name="${name}" aria-label="${escapeHTML(label)}" ${options.includes('<option value="">') ? '' : 'required'}>${options}</select></label>`; }
 let submitForm = null;
 function openForm(title, content, submit, label = 'Save record', required = false) { $('dialogForm').oninput=$('dialogForm').onchange=null; delete $('dialogForm').dataset.tankEdit; delete $('dialogForm').dataset.unsaved; $('dialogTitle').textContent = title; $('dialogBody').innerHTML = content; $('formError').textContent = ''; $('saveDialog').textContent = label; $('saveDialog').classList.remove('danger'); $('saveDialog').disabled = false; $('cancelDialog').hidden = required; $('closeDialog').hidden = required; $('formDialog').dataset.required = String(required); submitForm = submit; $('formDialog').showModal(); }
@@ -529,7 +1024,24 @@ function tankFromEvent(event) {
 }
 $('main').addEventListener('click',event=>{ const button=event.target.closest('[data-action]'); if(button)Promise.resolve(handleAction(button.dataset.action,button.dataset.id)).catch(error=>toast(error.message,true)); else {const tank=tankFromEvent(event); if(tank)openCounting(tank.dataset.openTank);} });
 $('main').addEventListener('keydown',event=>{ if(['Enter',' '].includes(event.key) && event.target.matches('[data-open-tank]')) {event.preventDefault();openCounting(event.target.dataset.openTank);} });
-$('dialogBody').addEventListener('click',event=>{const button=event.target.closest('[data-action]');if(button){event.preventDefault();Promise.resolve(handleAction(button.dataset.action,button.dataset.id)).catch(error=>toast(error.message,true));}});
+$('dialogBody').addEventListener('click',event=>{
+  const toggle=event.target.closest('[data-password-toggle]');
+  if(toggle){
+    event.preventDefault();
+    const input=toggle.closest('.password-wrap')?.querySelector('input');
+    if(!input)return;
+    const revealed=input.type==='password';
+    input.type=revealed?'text':'password';
+    toggle.innerHTML=icon(revealed?'eyeOff':'eye');
+    const label=revealed?'Hide password':'Show password';
+    toggle.setAttribute('aria-label',label);
+    toggle.setAttribute('aria-pressed',String(revealed));
+    toggle.dataset.tooltip=label;
+    return;
+  }
+  const button=event.target.closest('[data-action]');
+  if(button){event.preventDefault();Promise.resolve(handleAction(button.dataset.action,button.dataset.id)).catch(error=>toast(error.message,true));}
+});
 $('main').addEventListener('input',event=>{if(event.target.matches('[data-display-choice]'))setDisplayPreferences({[event.target.dataset.displayChoice]:event.target.checked});});
 $('main').addEventListener('change', event => { const key = { filterTank: 'tank_id', filterDays: 'days', filterSeverity: 'severity', filterMetric: 'metric' }[event.target.id]; if (key) { State.filters[key] = event.target.value; if (key === 'metric') render(); else refresh(); } });
 $('dialogForm').addEventListener('submit', async event => { event.preventDefault(); const button = $('saveDialog'); button.disabled = true; $('formError').textContent = ''; try { await submitForm(event.target); $('formDialog').close(); } catch (error) { $('formError').textContent = error.message; } finally { button.disabled = false; } });
@@ -539,10 +1051,17 @@ $('closeCount').onclick = () => closeInspector(); $('inspectedTank').onchange=ev
 $('countPhoto').onchange = event => countPhoto(event.target.files[0]); $('countVideo').onchange = event => countVideo(event.target.files[0]); $('toggleCamera').onclick = () => { if (State.sampleMode) { stopSampleCounting(); startTankMonitoring(State.countTank); } else toggleTankMonitoring(State.countTank); updateMonitoringViews(); };
 $('useCount').onclick = () => { if (!State.sampleMode && !freshMonitoring(tankStream(State.countTank))) { updateMonitoringViews(); toast('Wait for a current count before reviewing stocking.',true); return; } const id = State.countTank, estimate = State.estimate; closeInspector(); stockForm(id, estimate); };
 $('farmSelector').onchange = event => selectFarm(event.target.value);
-$('passwordButton').onclick = () => passwordForm(); $('logoutButton').onclick = async () => { try { stopSampleCounting(); stopAllMonitoring(true); await api('/api/auth/logout', { method: 'POST' }); location.href = '/login'; } catch (error) { toast(error.message, true); } };
-$('menuButton').onclick = () => { document.body.classList.toggle('menu-open'); $('menuButton').setAttribute('aria-expanded', String(document.body.classList.contains('menu-open'))); };
+$('passwordButton').onclick = () => passwordForm();
+$('logoutButton').onclick = async () => {
+  const targetRole = State.user?.role === 'admin' ? 'admin' : 'user';
+  try { stopSampleCounting(); stopAllMonitoring(true); await api('/api/auth/logout', { method: 'POST' }); location.href = targetRole === 'admin' ? '/login?role=admin' : '/login'; } catch (error) { toast(error.message, true); }
+};
+$('menuButton').onclick = () => setMobileMenuOpen(!document.body.classList.contains('menu-open'));
+$('sidebarBackdrop').onclick = () => setMobileMenuOpen(false);
+$('sidebarToggle')?.addEventListener('click', () => setSidebarCollapsed(!State.sidebarCollapsed));
+window.addEventListener('resize', syncSidebarState);
 $('monitoringStatus').onclick=() => navigate('tanks');
 window.addEventListener('pagehide',() => stopAllMonitoring(true));
 document.addEventListener('pointerdown',event=>{const menu=document.querySelector('.display-options');if(menu?.open && !menu.contains(event.target))menu.open=false;});
-document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=document.querySelector('.display-options');if(menu?.open){menu.open=false;menu.querySelector('summary').focus();}}});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'){if(document.body.classList.contains('menu-open')){setMobileMenuOpen(false);$('menuButton')?.focus();return;}const menu=document.querySelector('.display-options');if(menu?.open){menu.open=false;menu.querySelector('summary').focus();}}});
 start();

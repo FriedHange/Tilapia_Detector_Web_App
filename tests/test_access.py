@@ -372,3 +372,37 @@ class AccessTests(unittest.TestCase):
         self.assertEqual([sample['snapshot_interval_seconds'] for sample in samples],[1,1])
         self.assertEqual(events[-1],{'done':True,'total_frames':12})
         self.assertEqual(self.request(self.alice,'GET','/api/reports').json()['total_population'],before)
+
+    def test_login_role_switcher_enforces_role_after_password_check(self):
+        # Matching roles succeed
+        ok_user = self.client.post('/api/auth/login', json={'username': 'alice', 'password': 'Farmer password 2026!', 'role': 'user'})
+        self.assertEqual(ok_user.status_code, 200, ok_user.text)
+        self.assertEqual(ok_user.json()['user']['role'], 'user')
+
+        ok_admin = self.client.post('/api/auth/login', json={'username': 'test-admin', 'password': 'Test admin password 2026!', 'role': 'admin'})
+        self.assertEqual(ok_admin.status_code, 200, ok_admin.text)
+        self.assertEqual(ok_admin.json()['user']['role'], 'admin')
+
+        # Omitted role remains backward-compatible
+        ok_omitted = self.client.post('/api/auth/login', json={'username': 'alice', 'password': 'Farmer password 2026!'})
+        self.assertEqual(ok_omitted.status_code, 200, ok_omitted.text)
+
+        # Mismatched roles return 403 and do NOT set session cookie
+        mismatch_admin = self.client.post('/api/auth/login', json={'username': 'test-admin', 'password': 'Test admin password 2026!', 'role': 'user'})
+        self.assertEqual(mismatch_admin.status_code, 403, mismatch_admin.text)
+        self.assertIn('Admin', mismatch_admin.json()['detail'])
+        self.assertNotIn('tilapia_session', mismatch_admin.cookies)
+
+        mismatch_user = self.client.post('/api/auth/login', json={'username': 'alice', 'password': 'Farmer password 2026!', 'role': 'admin'})
+        self.assertEqual(mismatch_user.status_code, 403, mismatch_user.text)
+        self.assertIn('User', mismatch_user.json()['detail'])
+        self.assertNotIn('tilapia_session', mismatch_user.cookies)
+
+        # Wrong password with mismatched role still returns 401 generic message (no enumeration)
+        bad_pw = self.client.post('/api/auth/login', json={'username': 'test-admin', 'password': 'Wrong password 2026!', 'role': 'user'})
+        self.assertEqual(bad_pw.status_code, 401, bad_pw.text)
+        self.assertEqual(bad_pw.json()['detail'], 'Username or password is incorrect.')
+
+        # Invalid role value returns 400
+        bad_role = self.client.post('/api/auth/login', json={'username': 'alice', 'password': 'Farmer password 2026!', 'role': 'supervisor'})
+        self.assertEqual(bad_role.status_code, 400, bad_role.text)

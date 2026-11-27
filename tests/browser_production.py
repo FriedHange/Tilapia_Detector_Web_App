@@ -21,7 +21,9 @@ def main():
             page.goto(args.url+'/login')
             page.locator('#username').fill(user);page.locator('#password').fill(password)
             page.get_by_role('button',name='Sign in',exact=True).click()
-        login(admin,'preview-admin','Preview admin password!')
+        admin.goto(args.url+'/login'); admin.get_by_role('tab',name='Admin',exact=True).click()
+        admin.locator('#username').fill('preview-admin');admin.locator('#password').fill('Preview admin password!')
+        admin.get_by_role('button',name='Sign in',exact=True).click()
         expect(admin.get_by_role('heading',name='Farm administration',exact=True)).to_be_visible()
         # Recover a disposable fixture left on by an interrupted previous test run.
         if admin.evaluate("api('/api/production').then(v=>v.enabled)"):

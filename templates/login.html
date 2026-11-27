@@ -1,5 +1,197 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · AquaTrack</title><link rel="stylesheet" href="/static/farm.css"><script defer src="/static/tooltips.js"></script></head><body class="login-page"><main class="login-card"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">≈</span><span>AquaTrack<small>FISH MONITORING</small></span></a><h1>Welcome to your farm.</h1><p class="muted">Sign in to monitor your tanks live, plan feeding, and review your farm records.</p><form id="loginForm"><label class="field">Username<input id="username" name="username" autocomplete="username" required autofocus></label><label class="field">Password<input id="password" name="password" type="password" autocomplete="current-password" required></label><label class="muted"><input id="showPassword" type="checkbox"> Show password</label><p id="error" class="form-error" role="alert"></p><button id="loginButton" class="button" style="margin-top:20px">Sign in</button></form><p class="login-foot">Need an account or a password reset? Contact your farm administrator.<br>Your farm records are private to you and Admin.</p></main><script>
-const form=document.getElementById('loginForm');document.getElementById('showPassword').onchange=e=>document.getElementById('password').type=e.target.checked?'text':'password';
-fetch('/api/auth/status').then(r=>r.json()).then(d=>{if(!d.configured)document.getElementById('error').textContent='Sign-in setup is incomplete. Contact your administrator.';}).catch(()=>{});
-form.onsubmit=async e=>{e.preventDefault();const button=document.getElementById('loginButton'),error=document.getElementById('error');button.disabled=true;button.textContent='Signing in…';error.textContent='';try{const response=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:form.username.value,password:form.password.value})});const data=await response.json();if(!response.ok)throw new Error(data.detail||'Unable to sign in.');location.href=data.user.role==='admin'?'/admin':'/user';}catch(err){error.textContent=err.message;button.disabled=false;button.textContent='Sign in';}};
-</script></body></html>
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign in &middot; AquaTrack</title>
+  <link rel="stylesheet" href="/static/farm.css?v=20261127-1">
+  <script defer src="/static/tooltips.js?v=20261127-1"></script>
+</head>
+
+<body class="login-page">
+  <main class="login-card">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">&asymp;</span>
+      <span>AquaTrack<small>FISH MONITORING</small></span>
+    </a>
+
+    <div class="role-switcher" role="tablist" aria-label="Sign in role">
+      <button type="button" id="roleUser" class="role-tab active" role="tab" aria-selected="true"
+        data-role="user" data-tooltip="Sign in as a farm user">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+          stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 20a8 8 0 0 1 16 0" />
+        </svg>
+        <span>User</span>
+      </button>
+      <button type="button" id="roleAdmin" class="role-tab" role="tab" aria-selected="false"
+        data-role="admin" data-tooltip="Sign in as an administrator">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+          stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2l8 4v6c0 5-3.4 9.4-8 10.8C7.4 21.4 4 17 4 12V6l8-4z" />
+          <path d="M9.5 12.2l1.8 1.8 3.6-3.8" />
+        </svg>
+        <span>Admin</span>
+      </button>
+    </div>
+
+    <h1 id="loginHeading">Welcome to your farm.</h1>
+    <p id="loginSubtitle" class="muted">Sign in to monitor your tanks live, plan feeding, and review your farm records.</p>
+
+    <form id="loginForm">
+      <label class="field">
+        <span class="field-title">Username</span>
+        <input id="username" name="username" autocomplete="username" placeholder="Enter your farmer username" required autofocus>
+      </label>
+
+      <label class="field">
+        <span class="field-title">Password</span>
+        <span class="password-wrap">
+          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+          <button type="button" id="togglePassword" class="password-toggle" aria-label="Show password"
+            aria-pressed="false" data-tooltip="Show password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+              stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </button>
+        </span>
+      </label>
+
+      <p id="error" class="form-error" role="alert"></p>
+      <button id="loginButton" class="button" style="margin-top:20px">Sign in</button>
+    </form>
+
+    <p id="loginFoot" class="login-foot">Need an account or a password reset? Contact your farm administrator.<br>Your farm records are private to you and Admin.</p>
+  </main>
+
+  <script>
+    (() => {
+      const form = document.getElementById('loginForm');
+      const usernameInput = document.getElementById('username');
+      const passwordInput = document.getElementById('password');
+      const togglePasswordBtn = document.getElementById('togglePassword');
+      const errorEl = document.getElementById('error');
+      const loginBtn = document.getElementById('loginButton');
+      const headingEl = document.getElementById('loginHeading');
+      const subtitleEl = document.getElementById('loginSubtitle');
+      const footEl = document.getElementById('loginFoot');
+      const roleTabs = Array.from(document.querySelectorAll('.role-tab'));
+
+      const EYE_OPEN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
+      const EYE_OFF_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-4.3 5.2"/><path d="M6.6 6.6C4 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.6-1.1"/></svg>';
+
+      const ROLE_COPY = {
+        user: {
+          heading: 'Welcome to your farm.',
+          subtitle: 'Sign in to monitor your tanks live, plan feeding, and review your farm records.',
+          placeholder: 'Enter your farmer username',
+          foot: 'Need an account or a password reset? Contact your farm administrator.<br>Your farm records are private to you and Admin.'
+        },
+        admin: {
+          heading: 'Administrator sign in.',
+          subtitle: 'Manage farm accounts, production monitoring, and system benchmarks.',
+          placeholder: 'Enter your administrator username',
+          foot: 'Administrator access covers all registered farms and installation settings.<br>Use User sign-in for farmer accounts.'
+        }
+      };
+
+      let selectedRole = new URLSearchParams(location.search).get('role') === 'admin' ? 'admin' : 'user';
+
+      function setRole(role, clearError = true) {
+        selectedRole = role === 'admin' ? 'admin' : 'user';
+        roleTabs.forEach(tab => {
+          const active = tab.dataset.role === selectedRole;
+          tab.classList.toggle('active', active);
+          tab.setAttribute('aria-selected', String(active));
+          tab.tabIndex = active ? 0 : -1;
+        });
+        const copy = ROLE_COPY[selectedRole];
+        headingEl.textContent = copy.heading;
+        subtitleEl.textContent = copy.subtitle;
+        usernameInput.placeholder = copy.placeholder;
+        footEl.innerHTML = copy.foot;
+        if (clearError) errorEl.textContent = '';
+      }
+
+      setRole(selectedRole, false);
+
+      roleTabs.forEach((tab, index) => {
+        tab.addEventListener('click', () => setRole(tab.dataset.role));
+        tab.addEventListener('keydown', e => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            const next = roleTabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + roleTabs.length) % roleTabs.length];
+            setRole(next.dataset.role);
+            next.focus();
+          }
+        });
+      });
+
+      togglePasswordBtn.addEventListener('click', () => {
+        const revealed = passwordInput.type === 'password';
+        passwordInput.type = revealed ? 'text' : 'password';
+        togglePasswordBtn.innerHTML = revealed ? EYE_OFF_SVG : EYE_OPEN_SVG;
+        const label = revealed ? 'Hide password' : 'Show password';
+        togglePasswordBtn.setAttribute('aria-label', label);
+        togglePasswordBtn.setAttribute('aria-pressed', String(revealed));
+        togglePasswordBtn.dataset.tooltip = label;
+      });
+
+      fetch('/api/auth/status')
+        .then(r => r.json())
+        .then(d => {
+          if (!d.configured) {
+            errorEl.textContent = 'Sign-in setup is incomplete. Contact your administrator.';
+          }
+        })
+        .catch(() => {});
+
+      form.onsubmit = async e => {
+        e.preventDefault();
+        loginBtn.disabled = true;
+        loginBtn.textContent = 'Signing in…';
+        errorEl.textContent = '';
+        try {
+          const response = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              username: form.username.value,
+              password: form.password.value,
+              role: selectedRole
+            })
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            const err = new Error(data.detail || 'Unable to sign in.');
+            err.status = response.status;
+            throw err;
+          }
+          location.href = data.user.role === 'admin' ? '/admin' : '/user';
+        } catch (err) {
+          errorEl.textContent = err.message;
+          if (err.status === 403) {
+            const targetRole = selectedRole === 'user' ? 'admin' : 'user';
+            const switchBtn = document.createElement('button');
+            switchBtn.type = 'button';
+            switchBtn.className = 'role-mismatch-action';
+            switchBtn.textContent = targetRole === 'admin' ? 'Switch to Admin' : 'Switch to User';
+            switchBtn.onclick = () => {
+              setRole(targetRole);
+              loginBtn.focus();
+            };
+            errorEl.append(' ', switchBtn);
+          }
+          loginBtn.disabled = false;
+          loginBtn.textContent = 'Sign in';
+        }
+      };
+    })();
+  </script>
+</body>
+
+</html>

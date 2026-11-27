@@ -22,8 +22,9 @@ def main():
         page.on('pageerror',lambda error:errors.append(str(error)))
         sockets=[]
         page.on('websocket',lambda socket:sockets.append(socket))
-        def sign_in(username,password):
+        def sign_in(username,password,role='user'):
             page.goto(args.url+'/login')
+            if role=='admin':page.get_by_role('tab',name='Admin',exact=True).click()
             page.locator('#username').fill(username);page.locator('#password').fill(password)
             page.get_by_role('button',name='Sign in',exact=True).click()
         sign_in('preview-farmer','Preview farmer password!')
@@ -146,7 +147,7 @@ def main():
         page.wait_for_function("freshMonitoring(tankStream('TANK-01'))")
         page.get_by_role('button',name='Sign out',exact=True).click()
         expect(page.locator('#username')).to_be_visible()
-        sign_in('preview-admin','Preview admin password!')
+        sign_in('preview-admin','Preview admin password!','admin')
         page.locator('#farmSelector').select_option(label='Browser test farm')
         expect(page.get_by_role('heading',name='Dashboard',exact=True)).to_be_visible()
         page.get_by_role('button',name='Tank Management',exact=True).click()

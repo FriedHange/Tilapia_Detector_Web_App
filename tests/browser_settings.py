@@ -17,6 +17,7 @@ def main():
         page = browser.new_page(viewport={'width': 1440, 'height': 1000})
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(args.url + '/login')
+        page.get_by_role('tab', name='Admin', exact=True).click()
         page.locator('#username').fill('preview-admin')
         page.locator('#password').fill('Preview admin password!')
         page.get_by_role('button', name='Sign in', exact=True).click()

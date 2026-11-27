@@ -22,7 +22,7 @@
     'view':'Open this part of the farm workspace.'
   };
   const ids={loginButton:'Sign in to your farm account.',logoutButton:'Sign out of this workspace. Production cameras keep monitoring.',passwordButton:'Change your sign-in password.',
-    menuButton:'Show or hide the navigation menu.',monitoringStatus:'Open live cameras in Tank Management.',
+    menuButton:'Show or hide the navigation menu.',sidebarToggle:'Collapse or expand the side panel.',monitoringStatus:'Open live cameras in Tank Management.',
     toggleCamera:'Start or pause monitoring for this tank.',closeCount:'Return to the camera grid. All running cameras keep monitoring.',
     closeDialog:'Close this form without saving.',cancelDialog:'Cancel these changes.',saveDialog:'Save the information in this form.'};
   const tip=document.createElement('div'); tip.id='action-help'; tip.className='action-tooltip'; tip.role='tooltip'; tip.hidden=true;

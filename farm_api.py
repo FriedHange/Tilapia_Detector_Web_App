@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from fastapi import HTTPException, Request,Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
-from access import (accounts, current_actor, current_database, current_farm,
+from access import (RoleMismatchError, accounts, current_actor, current_database, current_farm,
                     current_session, digest)
 from detection_profile import DETECTORS, fingerprint, load_profile, public_value
 from monitoring_settings import DEFAULTS, LIMITS, earliest_reconcile_seconds
@@ -219,8 +219,20 @@ def register(app, state, state_factory, session_states, db):
 
     @app.post("/api/auth/login")
     async def login(request: Request, body: dict):
+        role = body.get("role")
+        if role is not None:
+            role = str(role).strip().lower()
+            if role not in ("", "admin", "user"):
+                raise HTTPException(400, "Choose either User or Admin sign-in.")
         try:
-            token, csrf, user = await accounts.login(body.get("username", ""), body.get("password", ""), request.client.host)
+            token, csrf, user = await accounts.login(
+                body.get("username", ""),
+                body.get("password", ""),
+                request.client.host,
+                expected_role=role or None,
+            )
+        except RoleMismatchError as exc:
+            raise HTTPException(403, str(exc))
         except ValueError as exc:
             raise HTTPException(401, str(exc))
         response = JSONResponse({"user": user, "csrf": csrf})
